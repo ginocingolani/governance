@@ -1,3 +1,5 @@
+import { ethers } from 'ethers'
+
 import { VestingStatus } from '../entities/Grant/types'
 import { ErrorService } from '../services/ErrorService'
 import VESTING_ABI from '../utils/contracts/abi/vesting/vesting.json'
@@ -286,6 +288,34 @@ describe('getVestingWithLogsFromAlchemy', () => {
       'Unable to fetch vesting contract data from alchemy',
       expect.objectContaining({ category: ErrorCategory.Vesting })
     )
+  })
+
+  // The address comes from a public URL: one with nothing deployed behind it is not an incident.
+  it('answers with a 404, without reporting, when there is no contract at the address', async () => {
+    mockV2CallsFailing()
+    mockContracts.set(VESTING_ABI, { start: rejected('V1 call failed') })
+    const getCode = jest.fn().mockResolvedValue('0x')
+    ;(ethers.providers.JsonRpcProvider as unknown as jest.Mock).mockImplementationOnce(() => ({ getCode }))
+
+    await expect(getVestingWithLogsFromAlchemy(VESTING_ADDRESS)).rejects.toMatchObject({
+      message: `No vesting contract found at ${VESTING_ADDRESS}`,
+      statusCode: 404,
+    })
+
+    expect(getCode).toHaveBeenCalledWith(VESTING_ADDRESS)
+    expect(reportSpy).not.toHaveBeenCalled()
+    expect(getContractLogsMock).not.toHaveBeenCalled()
+  })
+
+  it('still reports when there is a contract at the address but its data cannot be read', async () => {
+    mockV2CallsFailing()
+    mockContracts.set(VESTING_ABI, { start: rejected('V1 call failed') })
+    const getCode = jest.fn().mockResolvedValue('0x6080')
+    ;(ethers.providers.JsonRpcProvider as unknown as jest.Mock).mockImplementationOnce(() => ({ getCode }))
+
+    await expect(getVestingWithLogsFromAlchemy(VESTING_ADDRESS)).rejects.toThrow('V1 call failed')
+
+    expect(reportSpy).toHaveBeenCalledTimes(1)
   })
 
   // Without it, a report could not say which contract failed when it came from a page with no proposal id.

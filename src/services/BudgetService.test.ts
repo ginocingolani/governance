@@ -1,7 +1,7 @@
 import { cloneDeep } from 'lodash'
 
 import { Transparency } from '../clients/Transparency'
-import { CategoryBudget, NULL_BUDGET } from '../entities/Budget/types'
+import { CategoryBudget, NULL_BUDGET, NULL_CATEGORY_BUDGET } from '../entities/Budget/types'
 import { BUDGETING_START_DATE } from '../entities/Grant/constants'
 import { NewGrantCategory } from '../entities/Grant/types'
 import ProposalModel from '../entities/Proposal/model'
@@ -224,6 +224,21 @@ describe('BudgetService', () => {
           available: -2,
         })
       })
+    })
+  })
+
+  // Grants through governance stopped, so there is no current quarter: expected, and reachable from a public URL.
+  describe('getCategoryBudget when there is no budget for the current quarter', () => {
+    afterEach(() => jest.restoreAllMocks())
+
+    it('returns the null category budget and logs it, without reporting', async () => {
+      jest.spyOn(QuarterBudgetModel, 'getCategoryBudgetForCurrentQuarter').mockResolvedValue(null)
+      const report = jest.spyOn(ErrorService, 'report').mockImplementation(() => undefined)
+      const warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined)
+
+      expect(await BudgetService.getCategoryBudget(NewGrantCategory.Platform)).toEqual(NULL_CATEGORY_BUDGET)
+      expect(warn).toHaveBeenCalledWith('Could not find category budget for current quarter', expect.anything())
+      expect(report).not.toHaveBeenCalled()
     })
   })
 

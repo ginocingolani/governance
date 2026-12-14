@@ -1,5 +1,6 @@
 import { ChainId } from '@dcl/schemas'
 import { JsonRpcProvider } from '@ethersproject/providers'
+import RequestError from 'decentraland-gatsby/dist/entities/Route/error'
 import { ethers } from 'ethers'
 
 import { VestingStatus } from '../entities/Grant/types'
@@ -248,6 +249,15 @@ export function sortByTimestamp(a: VestingLog, b: VestingLog) {
   return new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
 }
 
+// True only when the node answers that nothing is deployed there. A failed lookup says nothing either way.
+async function hasNoContractCode(provider: JsonRpcProvider, address: string) {
+  try {
+    return (await provider.getCode(address)) === '0x'
+  } catch {
+    return false
+  }
+}
+
 export async function getVestingWithLogsFromAlchemy(
   vestingAddress: string,
   proposalId?: string | undefined,
@@ -264,6 +274,11 @@ export async function getVestingWithLogsFromAlchemy(
       data = await getVestingContractDataV1(vestingAddress, provider)
       version = ContractVersion.V1
     } catch (errorV1) {
+      // The address comes from a public URL, so one with no contract behind it is the caller's mistake: a 404, and
+      // nothing to report.
+      if (await hasNoContractCode(provider, vestingAddress)) {
+        throw new RequestError(`No vesting contract found at ${vestingAddress}`, RequestError.NotFound)
+      }
       ErrorService.report('Unable to fetch vesting contract data from alchemy', {
         vestingAddress,
         proposalId,

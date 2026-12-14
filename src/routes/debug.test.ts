@@ -2,6 +2,7 @@ import { Server } from 'http'
 import supertest from 'supertest'
 
 import { ErrorService } from '../services/ErrorService'
+import logger from '../utils/logger'
 
 import debug from './debug'
 import { createTestApp } from './testApp'
@@ -173,10 +174,15 @@ describe('DELETE /api/debug/invalidate-cache', () => {
 describe('POST /api/debug/report-error', () => {
   let app: Server
   let report: jest.SpyInstance
+  let response: supertest.Response
+  let now = Date.now()
 
   beforeEach(() => {
     app = createTestApp(debug)
     report = jest.spyOn(ErrorService, 'report').mockImplementation(() => undefined)
+    // Each test starts in a fresh minute of the per-minute limit on client reports.
+    now += 61_000
+    jest.spyOn(Date, 'now').mockImplementation(() => now)
   })
 
   afterEach(() => {
@@ -208,13 +214,69 @@ describe('POST /api/debug/report-error', () => {
 
   describe('when the message is not a string', () => {
     beforeEach(async () => {
-      await supertest(app)
+      response = await supertest(app)
         .post('/api/debug/report-error')
         .send({ message: { nested: true } })
     })
 
-    it('should fall back to a fixed label', () => {
-      expect(report).toHaveBeenCalledWith('Unknown client error', expect.objectContaining({ frontend: true }))
+    it('should respond with a 400', () => {
+      expect(response.status).toBe(400)
+    })
+
+    it('should not record a report', () => {
+      expect(report).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('when the message is blank', () => {
+    beforeEach(async () => {
+      response = await supertest(app).post('/api/debug/report-error').send({ message: '   ' })
+    })
+
+    it('should respond with a 400', () => {
+      expect(response.status).toBe(400)
+    })
+
+    it('should not record a report', () => {
+      expect(report).not.toHaveBeenCalled()
+    })
+  })
+
+  // Client reports share the server's own budget of reports per minute, and anyone can send them.
+  describe('when more reports arrive in a minute than the limit allows', () => {
+    let warn: jest.SpyInstance
+
+    beforeEach(async () => {
+      warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined)
+      for (let index = 0; index < 7; index++) {
+        response = await supertest(app)
+          .post('/api/debug/report-error')
+          .send({ message: `boom ${index}` })
+      }
+    })
+
+    it('should record only the first five', () => {
+      expect(report.mock.calls.map(([message]) => message)).toEqual(['boom 0', 'boom 1', 'boom 2', 'boom 3', 'boom 4'])
+    })
+
+    it('should log the ones it drops', () => {
+      expect(warn.mock.calls.map(([, data]) => data)).toEqual([{ message: 'boom 5' }, { message: 'boom 6' }])
+    })
+
+    // The same answer as a recorded report: the limit is not the client's concern.
+    it('should still answer the client with a 201', () => {
+      expect(response.status).toBe(201)
+    })
+
+    describe('and a minute goes by', () => {
+      beforeEach(async () => {
+        now += 60_000
+        await supertest(app).post('/api/debug/report-error').send({ message: 'later' })
+      })
+
+      it('should record reports again', () => {
+        expect(report).toHaveBeenLastCalledWith('later', expect.objectContaining({ frontend: true }))
+      })
     })
   })
 

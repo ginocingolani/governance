@@ -4,6 +4,7 @@ import { Request } from 'express'
 import { ErrorService } from '../services/ErrorService'
 
 import { ErrorCategory } from './errorCategories'
+import logger from './logger'
 import { validateAlchemyWebhookSignature, validateDiscourseWebhookSignature } from './validations'
 
 const DISCOURSE_SECRET = 'discourse-test-secret'
@@ -189,12 +190,14 @@ describe('validateAlchemyWebhookSignature', () => {
   })
 })
 
-// A probe and a rotated secret both fail the check; what gets reported is what tells them apart.
+// A probe and a rotated secret both fail the check. Only the second is worth an alert: the first is logged.
 describe('when a webhook signature is rejected', () => {
   let report: jest.SpyInstance
+  let warn: jest.SpyInstance
 
   beforeEach(() => {
     report = jest.spyOn(ErrorService, 'report').mockImplementation(() => undefined)
+    warn = jest.spyOn(logger, 'warn').mockImplementation(() => undefined)
   })
 
   afterEach(() => {
@@ -202,15 +205,16 @@ describe('when a webhook signature is rejected', () => {
   })
 
   describe('when a Discourse request carries no signature at all', () => {
-    it('should report that the header was missing, with the user agent', () => {
+    it('should log that the header was missing, with the user agent, without reporting it', () => {
       const req = request({ body: { post: { id: 1 } }, headers: { 'User-Agent': 'curl/8.4.0' } })
       expect(() => validateDiscourseWebhookSignature(req)).toThrow('Invalid signature')
-      expect(report).toHaveBeenCalledWith('Invalid discourse webhook signature', {
+      expect(warn).toHaveBeenCalledWith('Invalid discourse webhook signature', {
         signatureHeaderPresent: false,
         signatureWellFormed: false,
         userAgent: 'curl/8.4.0',
         category: ErrorCategory.Discourse,
       })
+      expect(report).not.toHaveBeenCalled()
     })
   })
 
@@ -233,13 +237,14 @@ describe('when a webhook signature is rejected', () => {
   })
 
   describe('when a Discourse signature is present but malformed', () => {
-    it('should report it as present but not well formed', () => {
+    it('should log it as present but not well formed, without reporting it', () => {
       const req = request({ body: {}, headers: { 'X-Discourse-Event-Signature': 'sha256=abc' } })
       expect(() => validateDiscourseWebhookSignature(req)).toThrow('Invalid signature')
-      expect(report).toHaveBeenCalledWith(
+      expect(warn).toHaveBeenCalledWith(
         'Invalid discourse webhook signature',
         expect.objectContaining({ signatureHeaderPresent: true, signatureWellFormed: false, userAgent: null })
       )
+      expect(report).not.toHaveBeenCalled()
     })
   })
 
@@ -261,21 +266,22 @@ describe('when a webhook signature is rejected', () => {
   })
 
   describe('when an Alchemy request carries no signature at all', () => {
-    it('should report that the header was missing', () => {
+    it('should log that the header was missing, without reporting it', () => {
       expect(() => validateAlchemyWebhookSignature(request({ body: {} }))).toThrow('Invalid signature')
-      expect(report).toHaveBeenCalledWith(
+      expect(warn).toHaveBeenCalledWith(
         'Invalid alchemy webhook signature',
         expect.objectContaining({ signatureHeaderPresent: false, signatureWellFormed: false })
       )
+      expect(report).not.toHaveBeenCalled()
     })
   })
 
   // The user agent is whatever the caller sends.
   describe('when the user agent is very long', () => {
-    it('should report only its start', () => {
+    it('should record only its start', () => {
       const req = request({ body: {}, headers: { 'User-Agent': 'x'.repeat(5000) } })
       expect(() => validateAlchemyWebhookSignature(req)).toThrow('Invalid signature')
-      expect(report.mock.calls[0][1].userAgent).toHaveLength(120)
+      expect(warn.mock.calls[0][1].userAgent).toHaveLength(120)
     })
   })
 })

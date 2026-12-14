@@ -149,7 +149,8 @@ export class BudgetService {
       const { total, allocated } = categoryBudget
       return { total, allocated, available: total - allocated }
     }
-    ErrorService.report('Could not find category budget for current quarter', {
+    // Expected for the same reason as a missing current budget, and reachable from a public URL: logged.
+    logger.warn('Could not find category budget for current quarter', {
       budgetCategory: category,
       category: ErrorCategory.Budget,
     })

@@ -183,8 +183,8 @@ const ALCHEMY_SIGNATURE_FORMAT = /^[0-9a-f]{64}$/
 const MAX_REPORTED_USER_AGENT_LENGTH = 120
 
 // Tells a probe (no header, or a malformed one, from an unexpected client) from a sender whose secret no longer
-// matches ours (a well-formed signature from the usual client). The user agent is client-controlled, so it is
-// truncated; the payload and the caller's IP are left out.
+// matches ours (a well-formed signature from the usual client): see recordSignatureFailure. The user agent is
+// client-controlled, so it is truncated; the payload and the caller's IP are left out.
 function getSignatureFailureContext(req: Request, signatureHeader: string, signatureFormat: RegExp) {
   const signature = req.get(signatureHeader)
   const userAgent = req.get('User-Agent')
@@ -192,6 +192,21 @@ function getSignatureFailureContext(req: Request, signatureHeader: string, signa
     signatureHeaderPresent: !!signature,
     signatureWellFormed: !!signature && signatureFormat.test(signature),
     userAgent: userAgent ? userAgent.slice(0, MAX_REPORTED_USER_AGENT_LENGTH) : null,
+  }
+}
+
+// Anyone can post to a webhook URL. A request with no well-formed signature never came from the real sender, so it
+// is logged; one with a well-formed signature that does not match is what a secret out of step with the sender's
+// looks like, and that is reported.
+function recordSignatureFailure(
+  message: string,
+  context: ReturnType<typeof getSignatureFailureContext>,
+  category: ErrorCategory
+) {
+  if (context.signatureWellFormed) {
+    ErrorService.report(message, { ...context, category })
+  } else {
+    logger.warn(message, { ...context, category })
   }
 }
 
@@ -206,10 +221,11 @@ export function validateDiscourseWebhookSignature(req: Request) {
   )
 
   if (!timingSafeStringEqual(providedSignature, calculatedSignature)) {
-    ErrorService.report('Invalid discourse webhook signature', {
-      ...getSignatureFailureContext(req, 'X-Discourse-Event-Signature', DISCOURSE_SIGNATURE_FORMAT),
-      category: ErrorCategory.Discourse,
-    })
+    recordSignatureFailure(
+      'Invalid discourse webhook signature',
+      getSignatureFailureContext(req, 'X-Discourse-Event-Signature', DISCOURSE_SIGNATURE_FORMAT),
+      ErrorCategory.Discourse
+    )
     throw new RequestError('Invalid signature', RequestError.Forbidden)
   }
 }
@@ -224,10 +240,11 @@ export function validateAlchemyWebhookSignature(req: Request) {
   hmac.update(body, 'utf8')
   const digest = hmac.digest('hex')
   if (!timingSafeStringEqual(signature || '', digest)) {
-    ErrorService.report('Invalid alchemy webhook signature', {
-      ...getSignatureFailureContext(req, 'x-alchemy-signature', ALCHEMY_SIGNATURE_FORMAT),
-      category: ErrorCategory.Webhook,
-    })
+    recordSignatureFailure(
+      'Invalid alchemy webhook signature',
+      getSignatureFailureContext(req, 'x-alchemy-signature', ALCHEMY_SIGNATURE_FORMAT),
+      ErrorCategory.Webhook
+    )
     throw new RequestError('Invalid signature', RequestError.Forbidden)
   }
 }
